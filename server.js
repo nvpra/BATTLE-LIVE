@@ -12,7 +12,13 @@ app.get('/health', (_req, res) => res.json({ ok: true, app: 'PRAS BATTLE LIVE' }
 let liveConnection = null;
 let connecting = false;
 let battleState = { blue: 0, red: 0, seconds: 180, blueName: 'TIM BIRU · INDONESIA', redName: 'TIM MERAH · MALAYSIA' };
+
+function log(...args) {
+  console.log(new Date().toISOString(), ...args);
+}
+
 io.on('connection', socket => {
+  log('Dashboard terhubung:', socket.id);
   socket.emit('battle-state', battleState);
   socket.on('battle-state', state => {
     if (!state || typeof state !== 'object') return;
@@ -31,32 +37,41 @@ io.on('connection', socket => {
   });
 
   socket.on('connect-live', async ({ username } = {}) => {
+    log('Permintaan koneksi LIVE diterima. Username:', username || '(kosong)');
     if (!username || typeof username !== 'string' || !/^[a-zA-Z0-9._]{2,24}$/.test(username)) {
+      log('Koneksi dibatalkan: format username tidak valid.');
       socket.emit('live-status', { connected: false, message: 'Username TikTok tidak valid.' });
       return;
     }
     if (connecting) {
+      log('Koneksi ditolak: proses koneksi sebelumnya masih berjalan.');
       socket.emit('live-status', { connected: false, message: 'Sedang mencoba koneksi. Tunggu sebentar.' });
       return;
     }
     connecting = true;
     try {
       if (liveConnection) {
-        try { await liveConnection.disconnect(); } catch {}
+        log('Memutus koneksi TikTok sebelumnya.');
+        try { await liveConnection.disconnect(); } catch (error) {
+          log('Peringatan saat memutus koneksi lama:', error?.message || error);
+        }
         liveConnection = null;
       }
 
+      log('Membuat koneksi TikTok untuk @' + username);
       const connection = new TikTokLiveConnection(username, {
-        // Skip TikTok's optional historical batch; it can be missing in some sign responses.
         processInitialData: false
       });
       liveConnection = connection;
 
-      connection.on(ControlEvent.ERROR, ({ info, exception } = {}) => {
-        console.error('TikTok connector:', info, exception);
+      connection.on(ControlEvent.ERROR, (payload = {}) => {
+        log('TikTok ControlEvent.ERROR:', payload.info || '', payload.exception?.stack || payload.exception || '');
+        io.emit('live-status', {
+          connected: false,
+          message: 'TikTok melaporkan error: ' + (payload.info || payload.exception?.message || 'lihat log Termux')
+        });
       });
       connection.on(WebcastEvent.GIFT, event => {
-        // Gift streaks emit cumulative updates. Count only the final update.
         if (!event.gift) return;
         if (event.gift.type === 1 && event.repeatEnd !== 1) return;
         io.emit('gift', {
@@ -76,23 +91,30 @@ io.on('connection', socket => {
         comment: event.content || event.comment || ''
       }));
       connection.on(ControlEvent.DISCONNECTED, () => {
+        log('TikTok mengirim status DISCONNECTED.');
         if (liveConnection === connection) liveConnection = null;
         io.emit('live-status', { connected: false, message: 'Koneksi LIVE terputus.' });
       });
 
+      log('Memulai connection.connect() untuk @' + username);
       await connection.connect();
+      log('Berhasil terhubung ke TikTok LIVE @' + username);
       io.emit('live-status', { connected: true, message: 'Terhubung ke TikTok LIVE @' + username });
     } catch (error) {
       liveConnection = null;
+      log('GAGAL koneksi TikTok:', error?.stack || error?.message || error);
       io.emit('live-status', {
         connected: false,
         message: 'Gagal terhubung: ' + (error?.message || 'periksa username dan pastikan akun sedang LIVE')
       });
     } finally {
       connecting = false;
+      log('Proses percobaan koneksi selesai.');
     }
   });
+
+  socket.on('disconnect', reason => log('Dashboard terputus:', socket.id, reason));
 });
 
 const port = process.env.PORT || 3000;
-server.listen(port, () => console.log('PRAS BATTLE LIVE listening on ' + port));
+server.listen(port, () => log('PRAS BATTLE LIVE listening on ' + port));
