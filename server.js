@@ -5,7 +5,10 @@ import { TikTokLiveConnection, WebcastEvent, ControlEvent } from 'tiktok-live-co
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server);
+const io = new Server(server, { cors: { origin: true }, transports: ['websocket', 'polling'] });
+io.engine.on('connection_error', error => {
+  log('Socket.IO connection error:', error.code || '', error.message || '', error.context || '');
+});
 app.use(express.static(process.cwd()));
 app.get('/health', (_req, res) => res.json({ ok: true, app: 'PRAS BATTLE LIVE' }));
 
