@@ -2,6 +2,7 @@
   "name": "pras-battle-live",
   "version": "1.0.0",
   "private": true,
+  "type": "module",
   "description": "TikTok LIVE battle scoreboard with likes and gifts",
   "main": "server.js",
   "scripts": { "start": "node server.js" },
@@ -9,6 +10,6 @@
   "dependencies": {
     "express": "^4.21.2",
     "socket.io": "^4.8.1",
-    "tiktok-live-connector": "^2.1.0"
+    "tiktok-live-connector": "^2.5.0"
   }
 }
