@@ -33,7 +33,10 @@ io.on('connection', socket => {
         liveConnection = null;
       }
 
-      const connection = new TikTokLiveConnection(username);
+      const connection = new TikTokLiveConnection(username, {
+        // Skip TikTok's optional historical batch; it can be missing in some sign responses.
+        processInitialData: false
+      });
       liveConnection = connection;
 
       connection.on(ControlEvent.ERROR, ({ info, exception } = {}) => {
