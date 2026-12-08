@@ -11,7 +11,20 @@ app.get('/health', (_req, res) => res.json({ ok: true, app: 'PRAS BATTLE LIVE' }
 
 let liveConnection = null;
 let connecting = false;
+let battleState = { blue: 0, red: 0, seconds: 180, blueName: 'TIM BIRU · INDONESIA', redName: 'TIM MERAH · MALAYSIA' };
 io.on('connection', socket => {
+  socket.emit('battle-state', battleState);
+  socket.on('battle-state', state => {
+    if (!state || typeof state !== 'object') return;
+    battleState = {
+      blue: Math.max(0, Number(state.blue) || 0),
+      red: Math.max(0, Number(state.red) || 0),
+      seconds: Math.max(0, Number(state.seconds) || 0),
+      blueName: String(state.blueName || 'TIM BIRU · INDONESIA').slice(0, 40),
+      redName: String(state.redName || 'TIM MERAH · MALAYSIA').slice(0, 40)
+    };
+    socket.broadcast.emit('battle-state', battleState);
+  });
   socket.emit('live-status', {
     connected: !!liveConnection,
     message: liveConnection ? 'TikTok LIVE tersambung.' : 'Server aktif; belum tersambung ke TikTok LIVE.'
