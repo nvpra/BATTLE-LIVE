@@ -1,20 +1,22 @@
-const express = require('express');
-const http = require('http');
-const { Server } = require('socket.io');
-const { TikTokLiveConnection, WebcastEvent } = require('tiktok-live-connector');
+import express from 'express';
+import http from 'node:http';
+import { Server } from 'socket.io';
+import { TikTokLiveConnection, WebcastEvent, ControlEvent } from 'tiktok-live-connector';
 
 const app = express();
 const server = http.createServer(app);
-const io = new Server(server, { cors: { origin: '*' } });
-app.use(express.static(__dirname));
+const io = new Server(server);
+app.use(express.static(process.cwd()));
 app.get('/health', (_req, res) => res.json({ ok: true, app: 'PRAS BATTLE LIVE' }));
 
 let liveConnection = null;
-let currentUser = null;
 let connecting = false;
-
 io.on('connection', socket => {
-  socket.emit('live-status', { connected: !!liveConnection, message: liveConnection ? 'TikTok LIVE tersambung.' : 'Server aktif; belum tersambung ke TikTok LIVE.' });
+  socket.emit('live-status', {
+    connected: !!liveConnection,
+    message: liveConnection ? 'TikTok LIVE tersambung.' : 'Server aktif; belum tersambung ke TikTok LIVE.'
+  });
+
   socket.on('connect-live', async ({ username } = {}) => {
     if (!username || typeof username !== 'string' || !/^[a-zA-Z0-9._]{2,24}$/.test(username)) {
       socket.emit('live-status', { connected: false, message: 'Username TikTok tidak valid.' });
@@ -27,39 +29,49 @@ io.on('connection', socket => {
     connecting = true;
     try {
       if (liveConnection) {
-        try { await liveConnection.disconnect(); } catch (_) {}
+        try { await liveConnection.disconnect(); } catch {}
         liveConnection = null;
       }
-      currentUser = username;
+
       const connection = new TikTokLiveConnection(username);
       liveConnection = connection;
-      connection.on(WebcastEvent.GIFT, data => {
-        // Ignore intermediate streak updates; score only the final gift event.
-        if (data.giftType === 1 && !data.repeatEnd) return;
+
+      connection.on(ControlEvent.ERROR, ({ info, exception } = {}) => {
+        console.error('TikTok connector:', info, exception);
+      });
+      connection.on(WebcastEvent.GIFT, event => {
+        // Gift streaks emit cumulative updates. Count only the final update.
+        if (!event.gift) return;
+        if (event.gift.type === 1 && event.repeatEnd !== 1) return;
         io.emit('gift', {
-          uniqueId: data.uniqueId,
-          giftName: data.giftName,
-          diamondCount: Number(data.diamondCount || 0),
-          repeatCount: Number(data.repeatCount || 1)
+          uniqueId: event.user?.uniqueId || event.user?.displayId || 'viewer',
+          giftName: event.gift.name || event.extendedGiftInfo?.name || 'Gift',
+          diamondCount: Number(event.gift.diamondCount ?? event.extendedGiftInfo?.diamondCount ?? 0),
+          repeatCount: Number(event.repeatCount || 1)
         });
       });
-      connection.on(WebcastEvent.LIKE, data => io.emit('like', {
-        uniqueId: data.uniqueId,
-        likeCount: Number(data.likeCount || 1),
-        totalLikeCount: Number(data.totalLikeCount || 0)
+      connection.on(WebcastEvent.LIKE, event => io.emit('like', {
+        uniqueId: event.user?.uniqueId || event.user?.displayId || 'viewer',
+        likeCount: Number(event.likeCount || 1),
+        totalLikeCount: Number(event.totalLikeCount || 0)
       }));
-      connection.on(WebcastEvent.CHAT, data => io.emit('chat', {
-        uniqueId: data.uniqueId, comment: data.comment
+      connection.on(WebcastEvent.CHAT, event => io.emit('chat', {
+        uniqueId: event.user?.uniqueId || event.user?.displayId || 'viewer',
+        comment: event.content || event.comment || ''
       }));
-      connection.on('disconnected', () => {
+      connection.on(ControlEvent.DISCONNECTED, () => {
+        if (liveConnection === connection) liveConnection = null;
         io.emit('live-status', { connected: false, message: 'Koneksi LIVE terputus.' });
-        liveConnection = null;
       });
+
       await connection.connect();
       io.emit('live-status', { connected: true, message: 'Terhubung ke TikTok LIVE @' + username });
     } catch (error) {
       liveConnection = null;
-      io.emit('live-status', { connected: false, message: 'Gagal terhubung: ' + (error.message || 'periksa username dan status LIVE') });
+      io.emit('live-status', {
+        connected: false,
+        message: 'Gagal terhubung: ' + (error?.message || 'periksa username dan pastikan akun sedang LIVE')
+      });
     } finally {
       connecting = false;
     }
